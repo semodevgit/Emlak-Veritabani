@@ -2,8 +2,9 @@
    Emlak-Veritabani – aracı veri API'si
    Emlak Ajans siteleri ↔ Supabase
 
-   /v1/*        site anahtarıyla: belgeler, mesajlar, görseller
-   /v1/admin/*  MASTER_KEY ile: site ekleme, listeleme, anahtar yenileme
+   /v1/*        Vercel proje kimliği (OIDC) ya da site anahtarıyla: belgeler, mesajlar, görseller
+   /v1/admin/*  MASTER_KEY ile (isteğe bağlı): site listeleme, anahtar üretme/yenileme
+   Ayrıntılı geliştirici rehberi: CLAUDE.md
    ============================================================ */
 'use strict';
 const express = require('express');
