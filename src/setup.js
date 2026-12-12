@@ -1,0 +1,134 @@
+/* ============================================================
+   Otomatik kurulum (tek seferlik)
+
+   Ne yapar?
+     1. Veritabanı şemasını kurar  → supabase/migrations/*.sql (sürümlü)
+     2. Görsel kovasını kurar      → Storage API ile "media" (herkese açık okuma)
+   Yapılanlar emlak_meta tablosuna sürüm olarak yazılır; aynı sürüm bir daha
+   çalışmaz. İleride yeni bir migration dosyası (002_...sql) eklenirse yalnızca
+   o uygulanır.
+
+   Ne zaman çalışır?
+     - Deploy sırasında:  npm run vercel-build → scripts/setup.mjs
+     - Güvenlik ağı:      API'nin her soğuk başlangıcında tek bir hızlı sürüm
+                          kontrolü yapılır; eksik varsa kurulum tamamlanır.
+   Aynı anda birden fazla örnek başlasa bile Postgres advisory lock sayesinde
+   kurulum yalnızca bir kez yapılır.
+
+   Gerekenler:
+     SUPABASE_URL + SUPABASE_SECRET_KEY        (zaten gerekli)
+     Şema için Postgres bağlantısı: SUPABASE_DB_URL ya da Vercel'in Supabase
+     entegrasyonunun kendiliğinden eklediği POSTGRES_URL_NON_POOLING / POSTGRES_URL
+   ============================================================ */
+'use strict';
+const fs = require('fs');
+const path = require('path');
+const { sb, BUCKET } = require('./supabase');
+
+const MIGRATIONS_DIR = path.join(__dirname, '..', 'supabase', 'migrations');
+const STORAGE_VERSION = 1;
+const LOCK_ID = 724501; // pg_advisory_xact_lock anahtarı (bu projeye özgü sabit)
+const BUCKET_OPTS = {
+  public: true,
+  fileSizeLimit: 15 * 1024 * 1024,
+  allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif', 'image/x-icon', 'image/vnd.microsoft.icon']
+};
+
+const DB_URL = () => process.env.SUPABASE_DB_URL || process.env.POSTGRES_URL_NON_POOLING || process.env.POSTGRES_URL || '';
+
+function migrations() {
+  return fs.readdirSync(MIGRATIONS_DIR)
+    .map(f => ({ f, m: /^(\d+)_.+\.sql$/.exec(f) }))
+    .filter(x => x.m)
+    .map(x => ({ version: +x.m[1], name: x.f, sql: fs.readFileSync(path.join(MIGRATIONS_DIR, x.f), 'utf8') }))
+    .sort((a, b) => a.version - b.version);
+}
+const target = () => ({ schema: Math.max(0, ...migrations().map(m => m.version)), storage: STORAGE_VERSION });
+
+/* Postgres bağlantı ayarı. Supabase SSL ister; yerel adreslerde SSL kapalı.
+   (Vercel IPv6 desteklemez: Supabase'in "pooler" adresini kullanın; entegrasyon zaten onu verir.) */
+function pgConfig() {
+  const u = new URL(DB_URL());
+  const local = ['localhost', '127.0.0.1', '::1'].includes(u.hostname);
+  u.searchParams.delete('sslmode'); // pg'nin katı sertifika moduna düşmesin
+  return { connectionString: u.toString(), ssl: local ? false : { rejectUnauthorized: false }, connectionTimeoutMillis: 10000, statement_timeout: 60000 };
+}
+
+/* Hızlı durum kontrolü (HTTP üzerinden, bağlantı açmadan) */
+async function status() {
+  const { data, error } = await sb().from('emlak_meta').select('key,value');
+  if (error) return { schema: 0, storage: 0 }; // tablo yok → hiç kurulmamış
+  const kv = Object.fromEntries(data.map(r => [r.key, r.value]));
+  return { schema: +kv.schema_version || 0, storage: +kv.storage_version || 0 };
+}
+
+async function ensureBucket() {
+  const st = sb().storage;
+  const { data } = await st.getBucket(BUCKET);
+  const { error } = data ? await st.updateBucket(BUCKET, BUCKET_OPTS) : await st.createBucket(BUCKET, BUCKET_OPTS);
+  if (error && !/already exists/i.test(error.message)) throw new Error('Görsel kovası kurulamadı: ' + error.message);
+}
+
+/* Şemayı tek bir işlem (transaction) içinde, kilitli olarak uygular */
+async function migrate(log) {
+  const { Client } = require('pg');
+  const client = new Client(pgConfig());
+  await client.connect();
+  const done = [];
+  try {
+    await client.query('begin');
+    await client.query('select pg_advisory_xact_lock($1)', [LOCK_ID]); // aynı anda yalnızca biri
+    await client.query('create table if not exists public.emlak_meta (key text primary key, value text not null, updated_at timestamptz not null default now())');
+    const meta = Object.fromEntries((await client.query('select key, value from public.emlak_meta')).rows.map(r => [r.key, r.value]));
+    const cur = +meta.schema_version || 0;
+    for (const m of migrations().filter(m => m.version > cur)) {
+      log(`  → ${m.name} uygulanıyor`);
+      await client.query(m.sql);
+      await client.query("insert into public.emlak_meta (key, value) values ('schema_version', $1) on conflict (key) do update set value = excluded.value, updated_at = now()", [String(m.version)]);
+      done.push(m.name);
+    }
+    if ((+meta.storage_version || 0) < STORAGE_VERSION) {
+      log(`  → "${BUCKET}" görsel kovası kuruluyor`);
+      await ensureBucket();
+      await client.query("insert into public.emlak_meta (key, value) values ('storage_version', $1) on conflict (key) do update set value = excluded.value, updated_at = now()", [String(STORAGE_VERSION)]);
+      done.push('storage');
+    }
+    await client.query('commit');
+    if (done.length) await client.query("notify pgrst, 'reload schema'"); // Supabase API yeni tabloları hemen görsün
+  } catch (e) {
+    await client.query('rollback').catch(() => {});
+    throw e;
+  } finally {
+    await client.end().catch(() => {});
+  }
+  return done;
+}
+
+/* Kurulum gerekiyorsa yapar. Sonuç: { applied: [...], schema, storage } */
+async function ensureSetup({ log = () => {} } = {}) {
+  const want = target();
+  const s = await status();
+  if (s.schema >= want.schema && s.storage >= want.storage) return { applied: [], ...s };
+
+  if (s.schema < want.schema) {
+    if (!DB_URL()) {
+      const e = new Error('Veritabanı şeması kurulmamış. Vercel\'de Supabase entegrasyonunu bağlayın (POSTGRES_URL otomatik gelir) ya da SUPABASE_DB_URL ekleyin.');
+      e.status = 503; throw e;
+    }
+    const applied = await migrate(log);
+    return { applied, ...want };
+  }
+
+  // Şema tamam, yalnızca görsel kovası eksik (ör. SQL elle çalıştırıldıysa): bağlantı gerekmez
+  log(`  → "${BUCKET}" görsel kovası kuruluyor`);
+  await ensureBucket();
+  const { error } = await sb().from('emlak_meta').upsert({ key: 'storage_version', value: String(STORAGE_VERSION), updated_at: new Date().toISOString() });
+  if (error) throw new Error('Kurulum bilgisi yazılamadı: ' + error.message);
+  return { applied: ['storage'], ...want };
+}
+
+/* API için: her örnekte bir kez çalışır, sonrası bedava */
+let ready = null;
+const ensureReady = () => (ready ??= ensureSetup().catch(e => { ready = null; throw e; }));
+
+module.exports = { ensureSetup, ensureReady, status, target };

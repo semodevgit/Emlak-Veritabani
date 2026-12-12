@@ -1,6 +1,10 @@
 -- ============================================================
--- Emlak-Veritabani – Supabase şeması
--- Supabase → SQL Editor'da bir kez çalıştırın. Tekrar çalıştırmak güvenlidir.
+-- Emlak-Veritabani – 001: başlangıç şeması
+--
+-- Bu dosya OTOMATİK çalışır (src/setup.js): Vercel'de deploy sırasında ve
+-- API'nin ilk isteğinde şema sürümüne bakılır, eksikse uygulanır.
+-- Elle kurmak isterseniz Supabase → SQL Editor'da çalıştırmanız da yeterli.
+-- Tekrar çalıştırmak güvenlidir.
 --
 -- Yalıtım modeli:
 --   * Her site "sites" tablosunda bir satırdır ve kendine ait bir API anahtarı vardır
@@ -9,10 +13,15 @@
 --     site_id ile sınırlar. Site kimliği istekten asla okunmaz.
 --   * RLS açık ve hiç politika yok: anon/authenticated anahtarlarla hiçbir satır
 --     okunamaz. Yalnızca sunucudaki gizli anahtar (service role / secret) erişir.
---   * Görseller "media" kovasında <site_id>/ klasörü altında durur.
+--   * Görsel kovası ("media") Storage API ile kurulur (src/setup.js).
 -- ============================================================
 
-create extension if not exists pgcrypto;
+-- ---------- Kurulum bilgisi (şema sürümü) ----------
+create table if not exists public.emlak_meta (
+  key         text primary key,
+  value       text not null,
+  updated_at  timestamptz not null default now()
+);
 
 -- ---------- Siteler ----------
 create table if not exists public.sites (
@@ -53,17 +62,17 @@ create table if not exists public.site_messages (
 create index if not exists site_messages_site_created on public.site_messages (site_id, created_at desc);
 
 -- ---------- Erişim: yalnızca sunucu tarafı gizli anahtar ----------
+alter table public.emlak_meta    enable row level security;
 alter table public.sites         enable row level security;
 alter table public.site_docs     enable row level security;
 alter table public.site_messages enable row level security;
-revoke all on public.sites, public.site_docs, public.site_messages from anon, authenticated;
+do $$
+begin
+  if exists (select 1 from pg_roles where rolname = 'anon') then
+    revoke all on public.emlak_meta, public.sites, public.site_docs, public.site_messages from anon, authenticated;
+  end if;
+end $$;
 
--- ---------- Görsel deposu ----------
--- Herkese açık okuma (CDN üzerinden doğrudan), yazma yalnızca API'nin verdiği imzalı adreslerle.
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('media', 'media', true, 15728640,
-        array['image/jpeg','image/png','image/webp','image/gif','image/avif','image/x-icon','image/vnd.microsoft.icon'])
-on conflict (id) do update
-  set public = excluded.public,
-      file_size_limit = excluded.file_size_limit,
-      allowed_mime_types = excluded.allowed_mime_types;
+-- ---------- Sürüm kaydı ----------
+insert into public.emlak_meta (key, value) values ('schema_version', '1')
+on conflict (key) do update set value = excluded.value, updated_at = now();

@@ -1,7 +1,7 @@
 'use strict';
 const { createClient } = require('@supabase/supabase-js');
 
-const URL = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
+const URL = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').replace(/\/+$/, '');
 // Yeni "secret" anahtar (sb_secret_...) veya eski service_role anahtarı
 const KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 const BUCKET = process.env.STORAGE_BUCKET || 'media';

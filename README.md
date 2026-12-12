@@ -21,20 +21,35 @@ Görsel bu API'nin içinden **geçmez**:
 
 Bu yüzden aynı anda 15 site çalışsa da görseller hiçbir sunucu fonksiyonunu beklemez. Vercel'in 4,5 MB istek sınırı da görselleri etkilemez.
 
-## Kurulum (bir kez)
+## Kurulum: kendiliğinden, tek seferlik
 
-1. **Supabase:** yeni proje açın (bölge: *Frankfurt / eu-central-1*). *SQL Editor*'da [`supabase/schema.sql`](supabase/schema.sql) dosyasını çalıştırın.
-2. **Vercel:** *Add New → Project → Emlak-Veritabani*. Ortam değişkenlerini girin:
+Şema, güvenlik ayarları ve görsel kovası **kendiliğinden kurulur**. SQL çalıştırmanız gerekmez.
 
-   | Değişken | Nereden |
-   | --- | --- |
-   | `SUPABASE_URL` | Supabase → Project Settings → API → Project URL |
-   | `SUPABASE_SECRET_KEY` | Supabase → API Keys → **Secret key** (veya eski `service_role`) |
-   | `MASTER_KEY` | Kendiniz üretin: `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"` |
+1. **Vercel'de projeyi açın:** *Add New → Project → Emlak-Veritabani*.
+2. **Supabase'i bağlayın:** projede *Storage → Create Database → Supabase* (bölge: **Frankfurt**). Vercel `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` ve `POSTGRES_URL…` değişkenlerini kendisi ekler.
+3. **Tek bir değişken ekleyin:** `MASTER_KEY` (site ekleme anahtarınız). Üretmek için:
+   `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
+4. **Deploy edin.** Deploy sırasında kurulum çalışır, build kaydında şunu görürsünüz:
+   ```
+   → 001_baslangic.sql uygulanıyor
+   → "media" görsel kovası kuruluyor
+   ✔ Kuruldu: 001_baslangic.sql, storage
+   ```
+   Sonraki deploy'larda `✔ Zaten kurulu, bir şey yapılmadı.` yazar.
+5. Kontrol: `https://<proje>.vercel.app/v1/health` adresi `{"ok":true,"schema":1,"storage":1,…}` dönmeli.
 
-3. Deploy edin. `https://<proje>.vercel.app/v1/health` adresi `{"ok":true}` dönmeli.
+### Nasıl tek seferlik oluyor?
 
-Fonksiyonlar `fra1` (Frankfurt) bölgesinde çalışır. Supabase'i de Frankfurt'ta açarsanız site → API → veritabanı arası gecikme en düşük olur.
+- Kurulan sürümler veritabanındaki `emlak_meta` tablosuna yazılır. Aynı sürüm bir daha çalışmaz.
+- Deploy sırasında değişkenler henüz yoksa deploy bozulmaz. API ilk istekte sürüme bakar ve eksiği tamamlar; bu kontrol her sunucu örneğinde yalnızca bir kez yapılır.
+- Aynı anda birden fazla örnek açılsa bile Postgres kilidi (advisory lock) sayesinde kurulumu yalnızca biri yapar. Her şey tek bir işlem içinde uygulanır: yarıda kalırsa hiçbir değişiklik kalmaz.
+- İleride şema değişirse `supabase/migrations/002_….sql` eklemeniz yeterli. Bir sonraki deploy'da yalnızca o dosya uygulanır.
+
+### Supabase'i Vercel dışında açtıysanız
+
+`SUPABASE_URL`, `SUPABASE_SECRET_KEY` ve `MASTER_KEY` değişkenlerine ek olarak `SUPABASE_DB_URL` girin. Değeri Supabase'de *Connect → Session pooler* bağlantı adresidir. Vercel IPv6 desteklemediği için "Direct connection" adresini değil, **pooler** adresini kullanın. Yerelde aynı değerleri `.env` dosyasına yazıp `npm run setup` da çalıştırabilirsiniz.
+
+Postgres adresi vermek istemezseniz `supabase/migrations/001_baslangic.sql` dosyasını SQL Editor'da bir kez çalıştırın. Görsel kovası yine API tarafından kendiliğinden kurulur.
 
 ## Yeni müşteri sitesi
 
@@ -77,7 +92,7 @@ Site uçları `Authorization: Bearer <site anahtarı>`, yönetim uçları `Autho
 | GET · POST | `/v1/admin/sites` | Siteleri listele / oluştur |
 | PATCH | `/v1/admin/sites/:slug` | Aktif/pasif, ad |
 | POST | `/v1/admin/sites/:slug/rotate-key` | Yeni anahtar |
-| GET | `/v1/health` | Sağlık kontrolü |
+| GET | `/v1/health` | Sağlık + kurulum durumu (eksikse tamamlar) |
 
 ## Klasör yapısı
 
@@ -86,6 +101,7 @@ Site uçları `Authorization: Bearer <site anahtarı>`, yönetim uçları `Autho
 | `src/app.js` | Uç noktalar |
 | `src/auth.js` | Site anahtarı ve MASTER_KEY doğrulaması |
 | `src/supabase.js` | Supabase istemcisi |
-| `supabase/schema.sql` | Tablolar, RLS, görsel kovası |
+| `supabase/migrations/` | Sürümlü şema dosyaları (otomatik uygulanır) |
+| `src/setup.js` · `scripts/setup.mjs` | Tek seferlik otomatik kurulum |
 | `scripts/create-site.mjs` | Müşteri ekleme aracı |
 | `api/index.js` · `server.js` | Vercel / yerel giriş noktaları |

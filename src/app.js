@@ -10,6 +10,7 @@ const express = require('express');
 const crypto = require('crypto');
 const { sb, BUCKET, publicBase, check } = require('./supabase');
 const { siteAuth, masterAuth, newKey, hashKey, invalidate } = require('./auth');
+const { ensureReady, status, target } = require('./setup');
 
 const app = express();
 app.disable('x-powered-by');
@@ -30,9 +31,16 @@ const MAX_DOC = 3.5 * 1024 * 1024;
 
 app.get('/', (req, res) => res.json({ service: 'emlak-veritabani', ok: true }));
 app.get('/v1/health', wrap(async (req, res) => {
-  const { error } = await sb().from('sites').select('id', { head: true, count: 'exact' }).limit(1);
-  res.status(error ? 503 : 200).json({ ok: !error });
+  try {
+    await ensureReady(); // kurulum eksikse burada tamamlanır
+    res.json({ ok: true, ...(await status()), target: target() });
+  } catch (e) {
+    res.status(503).json({ ok: false, error: e.message });
+  }
 }));
+
+/* Her örnekte ilk istekte kurulum kontrolü (tek seferlik; sonrası bellekten) */
+app.use('/v1', (req, res, next) => ensureReady().then(() => next(), next));
 
 /* ================= SİTE API'si ================= */
 const v1 = express.Router();

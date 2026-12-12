@@ -7,7 +7,8 @@
   ],
   "functions": {
     "api/index.js": {
-      "maxDuration": 15
+      "includeFiles": "supabase/migrations/**",
+      "maxDuration": 30
     }
   },
   "rewrites": [

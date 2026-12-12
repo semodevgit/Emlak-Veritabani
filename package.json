@@ -8,6 +8,8 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
+    "setup": "node scripts/setup.mjs",
+    "vercel-build": "node scripts/setup.mjs --build",
     "create-site": "node scripts/create-site.mjs"
   },
   "engines": {
@@ -15,6 +17,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.120.0",
-    "express": "^5.3.0"
+    "express": "^5.3.0",
+    "pg": "^8.23.1"
   }
 }
