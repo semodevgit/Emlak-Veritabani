@@ -1,0 +1,20 @@
+{
+  "name": "emlak-veritabani",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Emlak Ajans siteleri ile Supabase arasında aracı veri API'si (Vercel)",
+  "main": "src/app.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "create-site": "node scripts/create-site.mjs"
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.120.0",
+    "express": "^5.3.0"
+  }
+}
