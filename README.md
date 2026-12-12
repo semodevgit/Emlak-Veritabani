@@ -6,8 +6,9 @@
 
 | Katman | Önlem |
 | --- | --- |
-| Kimlik | Her sitenin kendi anahtarı (`ek_…`) vardır. Veritabanında yalnızca SHA-256 özeti durur. |
-| Sorgu | Tüm sorgular, **anahtardan çözülen** `site_id` ile sınırlanır. Site kimliği istekten okunmaz. |
+| Kimlik | Site, Vercel'in her projeye verdiği **imzalı kimlikle** (OIDC) gelir. İmza Vercel'in açık anahtarlarıyla doğrulanır. Yalnızca bu API ile **aynı Vercel hesabındaki** projeler kabul edilir. Hesap, ilk deploy'da kendiliğinden kaydedilir. |
+| Site açma | Kimliği doğrulanan bir proje ilk kez gelince ona ait site kendiliğinden açılır (`vercel_project_id`). |
+| Sorgu | Tüm sorgular, **kimlikten çözülen** `site_id` ile sınırlanır. Site kimliği istekten okunmaz. |
 | Veritabanı | RLS açık ve hiç politika yok: tarayıcı anahtarlarıyla (anon) hiçbir satır okunamaz. Yalnızca bu API'nin gizli anahtarı erişir. |
 | Görseller | Her site `media/<site_id>/` klasörüne yükleyebilir. Silme işlemi yalnızca sitenin kendi klasöründe çalışır. |
 
@@ -27,16 +28,15 @@ Bu yüzden aynı anda 15 site çalışsa da görseller hiçbir sunucu fonksiyonu
 
 1. **Vercel'de projeyi açın:** *Add New → Project → Emlak-Veritabani*.
 2. **Supabase'i bağlayın:** projede *Storage → Create Database → Supabase* (bölge: **Frankfurt**). Vercel `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` ve `POSTGRES_URL…` değişkenlerini kendisi ekler.
-3. **Tek bir değişken ekleyin:** `MASTER_KEY` (site ekleme anahtarınız). Üretmek için:
-   `node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"`
-4. **Deploy edin.** Deploy sırasında kurulum çalışır, build kaydında şunu görürsünüz:
+3. **Deploy edin.** Deploy sırasında kurulum çalışır, build kaydında şunu görürsünüz:
    ```
    → 001_baslangic.sql uygulanıyor
    → "media" görsel kovası kuruluyor
-   ✔ Kuruldu: 001_baslangic.sql, storage
+   ✔ Kuruldu: 001_baslangic.sql, 002_vercel_kimlik.sql, storage
+   ✔ Vercel hesabı kaydedildi: yalnızca bu hesabın siteleri bağlanabilir.
    ```
    Sonraki deploy'larda `✔ Zaten kurulu, bir şey yapılmadı.` yazar.
-5. Kontrol: `https://<proje>.vercel.app/v1/health` adresi `{"ok":true,"schema":1,"storage":1,…}` dönmeli.
+4. Kontrol: `https://<proje>.vercel.app/v1/health` adresi `{"ok":true,"schema":2,"storage":1,…}` dönmeli.
 
 ### Nasıl tek seferlik oluyor?
 
@@ -47,37 +47,28 @@ Bu yüzden aynı anda 15 site çalışsa da görseller hiçbir sunucu fonksiyonu
 
 ### Supabase'i Vercel dışında açtıysanız
 
-`SUPABASE_URL`, `SUPABASE_SECRET_KEY` ve `MASTER_KEY` değişkenlerine ek olarak `SUPABASE_DB_URL` girin. Değeri Supabase'de *Connect → Session pooler* bağlantı adresidir. Vercel IPv6 desteklemediği için "Direct connection" adresini değil, **pooler** adresini kullanın. Yerelde aynı değerleri `.env` dosyasına yazıp `npm run setup` da çalıştırabilirsiniz.
+`SUPABASE_URL` ve `SUPABASE_SECRET_KEY` değişkenlerine ek olarak `SUPABASE_DB_URL` girin. Değeri Supabase'de *Connect → Session pooler* bağlantı adresidir. Vercel IPv6 desteklemediği için "Direct connection" adresini değil, **pooler** adresini kullanın. Yerelde aynı değerleri `.env` dosyasına yazıp `npm run setup` da çalıştırabilirsiniz.
 
 Postgres adresi vermek istemezseniz `supabase/migrations/001_baslangic.sql` dosyasını SQL Editor'da bir kez çalıştırın. Görsel kovası yine API tarafından kendiliğinden kurulur.
 
 ## Yeni müşteri sitesi
 
-Bu klasörde bir `.env` dosyası oluşturun:
+Burada yapılacak bir şey yok. Müşterinin Emlak-Ajans projesi Vercel'de ilk açıldığında site burada kendiliğinden oluşur. Ayrıntılar Emlak-Ajans README'sinde.
+
+### İsteğe bağlı: elle yönetim (MASTER_KEY)
+
+Siteleri listelemek, bir siteyi kapatmak ya da Vercel dışı bir sunucu için anahtar üretmek isterseniz Vercel'e `MASTER_KEY` (en az 24 karakter) ekleyin. Bu klasörde `.env` dosyasına `API_URL` ve `MASTER_KEY` yazıp şunları çalıştırabilirsiniz:
 
 ```bash
-API_URL=https://<emlak-veritabani>.vercel.app
-MASTER_KEY=<Vercel'e girdiğiniz değer>
-```
-
-```bash
-npm install
-npm run create-site -- yildiz-emlak "Yıldız Emlak"   # anahtarı verir (yalnızca bir kez)
 npm run create-site -- --list                        # tüm siteler
+npm run create-site -- yildiz-emlak "Yıldız Emlak"   # Vercel dışı sunucu için anahtar
 npm run create-site -- --rotate yildiz-emlak         # anahtar sızdıysa yenile
-```
-
-Çıkan `DATA_API_URL` ve `DATA_API_KEY` değerleri, müşterinin Emlak-Ajans Vercel projesine girilir. Devamı Emlak-Ajans README'sinde.
-
-Bir siteyi geçici kapatmak için:
-
-```bash
-curl -X PATCH -H "authorization: Bearer $MASTER_KEY" -H "content-type: application/json" -d '{"active":false}' $API_URL/v1/admin/sites/yildiz-emlak
+curl -X PATCH -H "authorization: Bearer $MASTER_KEY" -H "content-type: application/json" -d '{"active":false}' $API_URL/v1/admin/sites/yildiz-emlak   # siteyi kapat
 ```
 
 ## API
 
-Site uçları `Authorization: Bearer <site anahtarı>`, yönetim uçları `Authorization: Bearer <MASTER_KEY>` ister.
+Site uçları `Authorization: Bearer <Vercel OIDC kimliği ya da site anahtarı>`, yönetim uçları `Authorization: Bearer <MASTER_KEY>` ister.
 
 | Yöntem | Yol | Açıklama |
 | --- | --- | --- |
@@ -99,7 +90,7 @@ Site uçları `Authorization: Bearer <site anahtarı>`, yönetim uçları `Autho
 | Yol | İçerik |
 | --- | --- |
 | `src/app.js` | Uç noktalar |
-| `src/auth.js` | Site anahtarı ve MASTER_KEY doğrulaması |
+| `src/auth.js` | Vercel kimliği, site anahtarı ve MASTER_KEY doğrulaması |
 | `src/supabase.js` | Supabase istemcisi |
 | `supabase/migrations/` | Sürümlü şema dosyaları (otomatik uygulanır) |
 | `src/setup.js` · `scripts/setup.mjs` | Tek seferlik otomatik kurulum |

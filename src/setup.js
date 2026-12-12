@@ -127,8 +127,24 @@ async function ensureSetup({ log = () => {} } = {}) {
   return { applied: ['storage'], ...want };
 }
 
+/* Deploy sırasında bu API'nin kendi Vercel hesabını kaydeder: yalnızca bu hesabın
+   projeleri (müşteri siteleri) veritabanına bağlanabilir. Zaten kayıtlıysa dokunmaz. */
+async function pinOwnerFromEnv() {
+  const t = process.env.VERCEL_OIDC_TOKEN;
+  if (!t || process.env.VERCEL_OWNER_ID) return null;
+  let owner;
+  try { owner = JSON.parse(Buffer.from(t.split('.')[1], 'base64url').toString()).owner_id; } catch { return null; }
+  if (!owner) return null;
+  for (let i = 0; i < 5; i++) { // yeni kurulan tabloyu Supabase API'si birkaç saniyede görür
+    const { error } = await sb().from('emlak_meta').upsert({ key: 'vercel_owner_id', value: owner }, { onConflict: 'key', ignoreDuplicates: true });
+    if (!error) return owner;
+    await new Promise(r => setTimeout(r, 1500));
+  }
+  return null;
+}
+
 /* API için: her örnekte bir kez çalışır, sonrası bedava */
 let ready = null;
 const ensureReady = () => (ready ??= ensureSetup().catch(e => { ready = null; throw e; }));
 
-module.exports = { ensureSetup, ensureReady, status, target };
+module.exports = { ensureSetup, ensureReady, status, target, pinOwnerFromEnv };

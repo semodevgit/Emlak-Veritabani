@@ -19,12 +19,15 @@ if (!hasSupabase) {
   console.error(`\n  ✘ ${msg} .env dosyasına SUPABASE_URL ve SUPABASE_SECRET_KEY ekleyin.\n`); process.exit(1);
 }
 
-const { ensureSetup } = require('../src/setup.js');
+const { ensureSetup, pinOwnerFromEnv } = require('../src/setup.js');
 console.log('\n  Emlak-Veritabani kurulum kontrolü…');
 try {
   const r = await ensureSetup({ log: m => console.log(m) });
   console.log(r.applied.length ? `  ✔ Kuruldu: ${r.applied.join(', ')}` : '  ✔ Zaten kurulu, bir şey yapılmadı.');
-  console.log(`    şema sürümü ${r.schema} · depo sürümü ${r.storage}\n`);
+  console.log(`    şema sürümü ${r.schema} · depo sürümü ${r.storage}`);
+  const owner = await pinOwnerFromEnv().catch(() => null);
+  if (owner) console.log('  ✔ Vercel hesabı kaydedildi: yalnızca bu hesabın siteleri bağlanabilir.');
+  console.log('');
 } catch (e) {
   console.error(`  ✘ Kurulum tamamlanamadı: ${e.message}`);
   // Deploy'u bozma: API ilk istekte yeniden dener ve /v1/health hatayı gösterir
