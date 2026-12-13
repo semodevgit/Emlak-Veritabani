@@ -8,10 +8,10 @@
    ============================================================ */
 'use strict';
 const express = require('express');
-const crypto = require('crypto');
-const { sb, BUCKET, publicBase, check } = require('./supabase');
+const { sb, check } = require('./supabase');
+const media = require('./media');
 const { siteAuth, masterAuth, newKey, hashKey, invalidate } = require('./auth');
-const { ensureReady, status, target } = require('./setup');
+const { ensureReady, status, target, mediaStatus } = require('./setup');
 
 const app = express();
 app.disable('x-powered-by');
@@ -34,7 +34,7 @@ app.get('/', (req, res) => res.json({ service: 'emlak-veritabani', ok: true }));
 app.get('/v1/health', wrap(async (req, res) => {
   try {
     await ensureReady(); // kurulum eksikse burada tamamlanır
-    res.json({ ok: true, ...(await status()), target: target() });
+    res.json({ ok: true, ...(await status()), target: target(), media: await mediaStatus() });
   } catch (e) {
     res.status(503).json({ ok: false, error: e.message });
   }
@@ -55,7 +55,7 @@ v1.get('/docs', wrap(async (req, res) => {
   const rows = check(await q, 'Belgeler okunamadı.');
   const docs = {};
   for (const r of rows) docs[r.name] = r.data;
-  res.json({ docs, meta: { site: req.site.slug, publicBase: publicBase() } });
+  res.json({ docs, meta: { site: req.site.slug, publicBase: media.publicBase(), mediaBases: media.STORES.map(s => s.base) } });
 }));
 
 const docRow = (site, name, data) => ({ site_id: site.id, name, data, updated_at: new Date().toISOString() });
@@ -139,60 +139,22 @@ v1.put('/messages', wrap(async (req, res) => { // yedekten geri yükleme
 /* ---------- Görseller ----------
    Görsel bu API'nin içinden GEÇMEZ:
    1) API, siteye ait klasör için imzalı yükleme adresi üretir,
-   2) tarayıcı dosyayı doğrudan Supabase Storage'a yükler,
-   3) ziyaretçiler görseli doğrudan Storage CDN'inden alır (1 yıl önbellek).
-   Böylece 15 site aynı anda çalışsa da görseller hiçbir sunucuyu beklemez. */
-const IMG = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp', gif: 'image/gif', avif: 'image/avif', ico: 'image/x-icon' };
-const MAX_IMG = 15 * 1024 * 1024;
-const slug = s => String(s || '').toLocaleLowerCase('tr-TR').replace(/ı/g, 'i').replace(/ğ/g, 'g').replace(/ü/g, 'u').replace(/ş/g, 's').replace(/ö/g, 'o').replace(/ç/g, 'c')
-  .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'gorsel';
-const prefixOf = site => `${site.id}/`;
-const urlOf = p => `${publicBase()}/${p.split('/').map(encodeURIComponent).join('/')}`;
-
+   2) tarayıcı dosyayı doğrudan depoya yükler (Cloudflare R2; tanımlı değilse Supabase Storage),
+   3) ziyaretçiler görseli doğrudan deponun CDN'inden alır (1 yıl önbellek).
+   Depo ayrıntıları: src/media.js */
 v1.post('/media/sign', wrap(async (req, res) => {
   const files = Array.isArray(req.body?.files) ? req.body.files.slice(0, 40) : [];
   if (!files.length) return bad(res, 'Yüklenecek dosya yok.');
-  const d = new Date(), month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  const items = [], stems = {};
-  const newStem = b => `${slug(b)}-${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
-  for (const f of files) {
-    const name = String(f.name || ''), ext = (name.match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase();
-    if (!ext || !IMG[ext] || !/^image\//.test(String(f.type || ''))) return bad(res, `${name}: yalnızca JPG, PNG, WEBP, GIF, AVIF veya ICO yüklenebilir.`);
-    if (+f.size > MAX_IMG) return bad(res, `${name}: 15 MB sınırını aşıyor.`);
-    // Boyut sürümleri ("<ad>~1920.webp", "<ad>~1024.webp", "<ad>~512.webp") aynı istekte aynı kökü paylaşır;
-    // site bu adlardan srcset kurar. Yol yine yalnızca bu sitenin klasöründedir.
-    const base = name.replace(/\.[^.]+$/, ''), v = base.match(/^(.+)~(1920|1024|512)$/);
-    const file = v ? `${(stems[v[1]] ??= newStem(v[1]))}~${v[2]}` : newStem(base);
-    const p = `${prefixOf(req.site)}${month}/${file}.${ext}`;
-    const data = check(await sb().storage.from(BUCKET).createSignedUploadUrl(p), 'Yükleme adresi oluşturulamadı.');
-    items.push({ uploadUrl: data.signedUrl, url: urlOf(p), path: p });
-  }
-  res.json({ ok: true, items });
+  const caps = Array.isArray(req.body?.caps) ? req.body.caps.map(String) : [];
+  const r = await media.sign(req.site, files, caps);
+  if (r.error) return bad(res, r.error);
+  res.json({ ok: true, items: r.items });
 }));
-
-async function listAll(prefix, out = [], depth = 0) {
-  const bucket = sb().storage.from(BUCKET);
-  for (let offset = 0; ; offset += 1000) {
-    const rows = check(await bucket.list(prefix.replace(/\/$/, ''), { limit: 1000, offset, sortBy: { column: 'name', order: 'asc' } }), 'Görseller listelenemedi.');
-    for (const r of rows) {
-      const p = prefix + r.name;
-      if (!r.id) { if (depth < 3) await listAll(p + '/', out, depth + 1); } // klasör
-      else if (!r.name.startsWith('.')) out.push({ url: urlOf(p), size: r.metadata?.size || 0, mtime: Date.parse(r.created_at || r.updated_at) || 0 });
-    }
-    if (rows.length < 1000) break;
-  }
-  return out;
-}
 v1.get('/media', wrap(async (req, res) => {
-  res.json({ files: await listAll(prefixOf(req.site)) });
+  res.json({ files: await media.list(req.site) });
 }));
 v1.delete('/media', wrap(async (req, res) => {
-  const url = String(req.query.url || ''), base = publicBase() + '/';
-  let p = '';
-  try { p = url.startsWith(base) ? decodeURIComponent(url.slice(base.length)) : ''; } catch {}
-  // Yalnızca bu sitenin klasöründeki dosya silinebilir
-  if (!p || !p.startsWith(prefixOf(req.site)) || p.includes('..')) return bad(res, 'Bu görsel bu siteye ait değil.');
-  check(await sb().storage.from(BUCKET).remove([p]), 'Görsel silinemedi.');
+  if (!(await media.remove(req.site, String(req.query.url || '')))) return bad(res, 'Bu görsel bu siteye ait değil.');
   res.json({ ok: true });
 }));
 

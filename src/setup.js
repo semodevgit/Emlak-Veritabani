@@ -24,6 +24,7 @@
 const fs = require('fs');
 const path = require('path');
 const { sb, BUCKET } = require('./supabase');
+const media = require('./media');
 
 const MIGRATIONS_DIR = path.join(__dirname, '..', 'supabase', 'migrations');
 const STORAGE_VERSION = 1;
@@ -143,8 +144,39 @@ async function pinOwnerFromEnv() {
   return null;
 }
 
-/* API için: her örnekte bir kez çalışır, sonrası bedava */
-let ready = null;
-const ensureReady = () => (ready ??= ensureSetup().catch(e => { ready = null; throw e; }));
+/* Cloudflare R2 (tanımlıysa): kovaya CORS kuralı yazılır; tarayıcı görseli doğrudan R2'ye
+   yükleyebilsin ve ziyaretçi önbelleği (service worker) görseli okuyabilsin. Sürümlüdür:
+   emlak_meta.r2_setup = "<sürüm>|<kova>"; kova adı değişirse yeniden yazılır. */
+async function ensureR2({ log = () => {} } = {}) {
+  if (!media.r2On) return null;
+  const { data, error } = await sb().from('emlak_meta').select('value').eq('key', 'r2_setup').maybeSingle();
+  if (error) throw new Error('Kurulum bilgisi okunamadı: ' + error.message);
+  if (data?.value === media.r2SetupId()) return false;
+  log(`  → R2 kovası "${media.R2.bucket}" için CORS kuralı yazılıyor`);
+  await media.setupR2();
+  const w = await sb().from('emlak_meta').upsert({ key: 'r2_setup', value: media.r2SetupId(), updated_at: new Date().toISOString() });
+  if (w.error) throw new Error('Kurulum bilgisi yazılamadı: ' + w.error.message);
+  return true;
+}
 
-module.exports = { ensureSetup, ensureReady, status, target, pinOwnerFromEnv };
+/* API için: her örnekte bir kez çalışır, sonrası bedava */
+let ready = null, r2Ready = null, r2Error = '', r2At = 0;
+/* R2 kurulumu API'yi kilitlemez (belgeler/mesajlar çalışmaya devam eder); hata /v1/health'te görünür,
+   en fazla dakikada bir yeniden denenir. */
+function ensureR2Ready() {
+  if (!r2Ready && Date.now() - r2At > 60000) {
+    r2At = Date.now();
+    r2Ready = ensureR2().then(r => { r2Error = ''; return r; }, e => {
+      r2Error = e.message + (e.cause ? ` (${e.cause.message || e.cause})` : ''); r2Ready = null;
+      console.error('R2 kurulumu:', r2Error);
+    });
+  }
+  return r2Ready || Promise.resolve();
+}
+const ensureReady = () => (ready ??= ensureSetup().catch(e => { ready = null; throw e; })).then(r => { ensureR2Ready(); return r; });
+const mediaStatus = async () => {
+  await ensureR2Ready();
+  return { store: media.primary().kind, r2: !media.r2On ? 'kapalı' : r2Error ? 'hata: ' + r2Error : 'hazır' };
+};
+
+module.exports = { ensureSetup, ensureReady, ensureR2, mediaStatus, status, target, pinOwnerFromEnv };

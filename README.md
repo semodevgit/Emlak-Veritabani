@@ -17,10 +17,21 @@
 Görsel bu API'nin içinden **geçmez**:
 
 1. Site paneli `POST /v1/media/sign` ile imzalı yükleme adresi ister.
-2. Tarayıcı dosyayı doğrudan Supabase Storage'a yükler. Panel büyük fotoğrafları yüklemeden önce 2200 px'e küçültür ve aynı anda 4 dosya gönderir.
-3. Ziyaretçiler görseli doğrudan Storage CDN'inden alır (`cache-control: 1 yıl`, benzersiz dosya adları).
+2. Tarayıcı dosyayı doğrudan depoya yükler: **Cloudflare R2** (kuruluysa), yoksa Supabase Storage. Panel fotoğrafı yüklemeden önce sıkıştırıp 3 boyut (1920 / 1024 / 512 WebP) üretir, aynı anda 4 dosya gönderir.
+3. Ziyaretçiler görseli doğrudan deponun CDN'inden alır (`cache-control: 1 yıl`, benzersiz dosya adları).
 
 Bu yüzden aynı anda 15 site çalışsa da görseller hiçbir sunucu fonksiyonunu beklemez. Vercel'in 4,5 MB istek sınırı da görselleri etkilemez.
+
+## Görselleri Cloudflare R2'ye almak (önerilir: indirme trafiği ücretsiz)
+
+Supabase'in ücretsiz planında görsel indirme trafiği ayda 5 GB ile sınırlı; asıl maliyet buradan çıkar. R2'de indirme trafiği ücretsizdir, 10 GB depolama da ücretsizdir. Bir kez yapılır, müşteri sitelerinde hiçbir şey değişmez.
+
+1. Cloudflare → **R2 Object Storage** → *Create bucket* (ör. `emlak-media`, konum: Avrupa).
+2. Kova → *Settings* → **Public access**: *R2.dev subdomain*'i açın (ya da kendi alan adınızı bağlayın). Verilen adres `R2_PUBLIC_URL` olur (ör. `https://pub-xxxx.r2.dev`).
+3. R2 → *Manage R2 API Tokens* → *Create API token* → izin **Object Read & Write**, yalnızca bu kova. Verilen *Access Key ID* ve *Secret Access Key*'i kopyalayın. Hesap kimliği (*Account ID*) R2 ana sayfasında yazar.
+4. Vercel → emlak-veritabani → *Settings → Environment Variables*: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` → *Redeploy*.
+5. Deploy kaydında `✔ R2 görsel deposu hazır (CORS yazıldı).` görünür; `/v1/health` → `"media":{"store":"r2","r2":"hazır"}`.
+6. Her sitenin panelinde **Medya → "N görseli yeni depoya taşı"** ile eski görselleri tek tıkla R2'ye taşıyın (görseller yeniden sıkıştırılmaz, sitedeki adresler kendiliğinden güncellenir). Taşınmayanlar Supabase'den sunulmaya devam eder; hiçbir şey bozulmaz.
 
 ## Kurulum: kendiliğinden, tek seferlik
 
@@ -92,6 +103,7 @@ Site uçları `Authorization: Bearer <Vercel OIDC kimliği ya da site anahtarı>
 | `src/app.js` | Uç noktalar |
 | `src/auth.js` | Vercel kimliği, site anahtarı ve MASTER_KEY doğrulaması |
 | `src/supabase.js` | Supabase istemcisi |
+| `src/media.js` · `src/s3.js` | Görsel depoları (R2 + Supabase Storage), bağımlılıksız S3 imzalama |
 | `supabase/migrations/` | Sürümlü şema dosyaları (otomatik uygulanır) |
 | `src/setup.js` · `scripts/setup.mjs` | Tek seferlik otomatik kurulum |
 | `scripts/create-site.mjs` | Müşteri ekleme aracı |

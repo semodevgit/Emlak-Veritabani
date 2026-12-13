@@ -11,7 +11,7 @@ Canlı adres: `https://emlak-veritabani.vercel.app`. Bu adres Emlak-Ajans'ta **k
 1. **Yalıtım:** Bir site başka bir sitenin belgesine, mesajına ya da görseline hiçbir koşulda erişemez. `site_id` **yalnızca** doğrulanmış kimlikten (`req.site`) gelir; istek gövdesinden, sorgu dizgesinden ya da yoldan asla okunmaz. Her sorgu `.eq('site_id', req.site.id)` ile, her Storage yolu `<site_id>/` önekiyle sınırlanır.
 2. **Sıfır ayar:** Müşteri sitesi açmak için burada hiçbir şey yapılmaz. Vercel'de yeni bir Emlak-Ajans projesi ilk istekte kendi sitesini kendisi açar. Bunu bozan (zorunlu anahtar, elle kayıt, yeni zorunlu env) değişiklik yapmayın.
 3. **Kendiliğinden kurulum:** Şema, güvenlik ayarları ve görsel kovası deploy sırasında (ve güvenlik ağı olarak ilk istekte) **tek seferlik ve sürümlü** kurulur. Kimse SQL Editor'a gitmek zorunda kalmamalı.
-4. **Görseller bu API'den geçmez.** API yalnızca imzalı yükleme adresi üretir; yükleme tarayıcı → Storage, okuma ziyaretçi → Storage CDN'idir.
+4. **Görseller bu API'den geçmez.** API yalnızca imzalı yükleme adresi üretir; yükleme tarayıcı → depo (Cloudflare R2, yoksa Supabase Storage), okuma ziyaretçi → deponun CDN'idir.
 5. Gizli Supabase anahtarı (`SUPABASE_SECRET_KEY` / `SUPABASE_SERVICE_ROLE_KEY`) yalnızca bu sunucudadır; sitelere ya da tarayıcıya asla gitmez.
 
 ---
@@ -24,6 +24,8 @@ Canlı adres: `https://emlak-veritabani.vercel.app`. Bu adres Emlak-Ajans'ta **k
 | `src/auth.js` | `siteAuth` (Vercel OIDC JWT **ya da** `ek_…` anahtar → `req.site`), `masterAuth` (MASTER_KEY), anahtar üretme/özetleme, önbellekler. |
 | `src/setup.js` | Otomatik kurulum: sürümlü migration'lar, Storage kovası, `emlak_meta`, advisory lock, Vercel hesabı sabitleme. |
 | `src/supabase.js` | Tembel Supabase istemcisi `sb()`, `BUCKET`, `publicBase()`, `check()` yardımcı. |
+| `src/media.js` | Görsel depoları: R2 (birincil, `R2_*` tanımlıysa) + Supabase Storage (eski görseller / R2 yoksa). İmzalama, listeleme, silme, R2 CORS kurulumu. |
+| `src/s3.js` | Bağımlılıksız S3 (SigV4) istemcisi: presign, başlıkla imzalı istek. AWS'nin resmî test vektörleriyle doğrulandı; değiştirirseniz yeniden doğrulayın. |
 | `supabase/migrations/NNN_ad.sql` | Sürümlü şema. Dosya adındaki sayı = sürüm. |
 | `scripts/setup.mjs` | Kurulumu çalıştırır. `npm run vercel-build` (deploy) / `npm run setup` (elle). |
 | `scripts/create-site.mjs` | İsteğe bağlı MASTER_KEY aracı: listeleme, Vercel dışı site için anahtar, anahtar yenileme. |
@@ -43,6 +45,9 @@ Canlı adres: `https://emlak-veritabani.vercel.app`. Bu adres Emlak-Ajans'ta **k
 
 - **RLS dört tabloda da açık ve hiç politika yok**; `anon`/`authenticated` rollerinden tüm yetkiler geri alınmış. Yani Supabase'in tarayıcı anahtarlarıyla hiçbir satır okunamaz; yalnızca bu API'nin gizli anahtarı (RLS'i aşan service role) erişir. **Politika eklemeyin, yetki vermeyin.**
 - Storage kovası `media` (env `STORAGE_BUCKET` ile değişir): herkese açık okuma, 15 MB sınır, yalnız görsel MIME türleri (SVG yok). Yol: `<site_id>/<yyyy-mm>/<ad>-<zaman><rastgele>.<uzantı>`; boyut sürümlerinde `…<rastgele>~1920.webp`, `~1024`, `~512` (Emlak-Ajans paneli üretir, site srcset kurar).
+- **Cloudflare R2** (isteğe bağlı ama önerilen: indirme trafiği ücretsiz). `R2_ACCOUNT_ID` (ya da `R2_ENDPOINT`), `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` tanımlıysa yeni yüklemeler R2'ye gider, aynı yol yapısıyla (`<site_id>/…`). Kovanın herkese açık erişimi (r2.dev ya da özel alan adı) Cloudflare panelinden açılır; CORS kuralını API kendisi yazar (`emlak_meta.r2_setup = "<sürüm>|<kova>"`, `ensureR2`). R2 kurulum hatası API'yi kilitlemez, `/v1/health` → `media.r2` alanında görünür, dakikada bir yeniden denenir.
+- R2 imzalı adresinde `content-type` (uzantıdan) ve `cache-control: public, max-age=31536000, immutable` imzaya dahildir: tarayıcı başka türde dosya koyamaz, yol değiştirilemez. Boyut (15 MB) imzalamada beyan üzerinden denetlenir.
+- `caps`: R2 öğeleri yalnızca isteği `caps: ['put']` bildiren (yeni) panellere verilir; eski Emlak-Ajans sürümleri Supabase FormData yüklemesiyle çalışmaya devam eder.
 
 ---
 
@@ -94,7 +99,7 @@ Tüm yanıtlar `Cache-Control: no-store`. Gövde sınırı 4 MB (Vercel 4,5 MB).
 | Yöntem | Yol | Kimlik | Açıklama |
 | --- | --- | --- | --- |
 | GET | `/` | – | Servis bilgisi. |
-| GET | `/v1/health` | – | `ensureReady` + `{ ok, schema, storage, target }`; hata → 503 + mesaj. |
+| GET | `/v1/health` | – | `ensureReady` + `{ ok, schema, storage, target, media: { store, r2 } }`; hata → 503 + mesaj. |
 | GET | `/v1/docs?names=a,b` | site | Belgeler (`DOC_RE = ^[a-z][a-z0-9_]{1,30}$`, en fazla 30 ad) + `meta.publicBase`. |
 | PUT | `/v1/docs/:name` · `/v1/docs` | site | Tek / toplu belge (belge başına ≤ 3,5 MB). |
 | GET | `/v1/messages?limit=` | site | En yeni önce, 1–5000 (varsayılan 500). |
@@ -102,9 +107,9 @@ Tüm yanıtlar `Cache-Control: no-store`. Gövde sınırı 4 MB (Vercel 4,5 MB).
 | POST | `/v1/messages/read-all` | site | Tümü okundu. |
 | PATCH · DELETE | `/v1/messages/:id` | site | `read`/`note` · sil (uuid doğrulanır, site_id ile sınırlı). |
 | PUT | `/v1/messages` | site | Yedekten geri yükleme: sitenin tüm mesajlarını değiştirir (500'lük partiler). |
-| POST | `/v1/media/sign` | site | ≤ 40 dosya; uzantı + `image/*` + ≤ 15 MB kontrolü; `createSignedUploadUrl`. Adı `<ad>~(1920\|1024\|512).<uzantı>` olan dosyalar aynı istekte aynı `<ad>` için **tek kök** alır (`<kök>~<boyut>.<uzantı>`); site bu sözleşmeye dayanır, bozmayın. |
-| GET | `/v1/media` | site | Sitenin klasörünü özyinelemeli listeler (`url, size, mtime`). |
-| DELETE | `/v1/media?url=` | site | Yalnızca `publicBase/<site_id>/` ile başlayan adres silinir. |
+| POST | `/v1/media/sign` | site | ≤ 40 dosya; uzantı + `image/*` + ≤ 15 MB kontrolü. `caps` içinde `put` varsa ve R2 açıksa R2 presign (`{ uploadUrl, method: 'PUT', headers }`), yoksa Supabase `createSignedUploadUrl`. Adı `<ad>~(1920\|1024\|512).<uzantı>` olan dosyalar aynı istekte aynı `<ad>` için **tek kök** alır (`<kök>~<boyut>.<uzantı>`); site bu sözleşmeye dayanır, bozmayın. |
+| GET | `/v1/media` | site | Sitenin klasörünü her iki depoda listeler (`url, size, mtime`). |
+| DELETE | `/v1/media?url=` | site | Yalnızca bir deponun `<kök>/<site_id>/` ile başlayan adresi silinir (`..` reddedilir). |
 | GET · POST | `/v1/admin/sites` | master | Listele / anahtarlı site oluştur (slug çakışması 409). |
 | PATCH | `/v1/admin/sites/:slug` | master | `active`, `name`. |
 | POST | `/v1/admin/sites/:slug/rotate-key` | master | Yeni anahtar (eski önbellekten düşer). |
@@ -126,6 +131,7 @@ Hata işleyici: 5xx'te ayrıntıyı loglar, istemciye yalnızca bilinçli (`err.
 | `VERCEL_OWNER_ID` | isteğe bağlı | İzinli Vercel hesabını elle sabitler. |
 | `VERCEL_OIDC_ISSUER_PREFIX` | yalnız test | Sahte OIDC sağlayıcısı için. |
 | `STORAGE_BUCKET` | isteğe bağlı | Varsayılan `media`. |
+| `R2_ACCOUNT_ID` · `R2_ACCESS_KEY_ID` · `R2_SECRET_ACCESS_KEY` · `R2_BUCKET` · `R2_PUBLIC_URL` | isteğe bağlı (önerilir) | Hepsi varsa yeni görseller Cloudflare R2'ye. `R2_ENDPOINT` hesap kimliği yerine tam adres (testte sahte R2 için). |
 | `PORT` | yerel | Varsayılan 4000. |
 
 Vercel'in verdiği: `VERCEL_OIDC_TOKEN` (build sırasında; hesap sabitleme için).
@@ -145,6 +151,7 @@ Otomatik test paketi yok; gerçek Supabase'e dokunmadan şu yöntemler kullanıl
 
 - **Şema/kurulum:** `@electric-sql/pglite` + `@electric-sql/pglite-socket` ile gerçek bir Postgres'i geçici klasörde (repoya eklemeden) ayağa kaldırın; `anon`/`authenticated` rollerini ve Supabase'in varsayılan yetkilerini taklit edin; `POSTGRES_URL`'i ona yönlendirip `ensureSetup()` çalıştırın. Kontrol edin: tablolar, RLS açık, anon erişemiyor, sürümler, ikinci çalıştırmada hiçbir şey olmuyor, SQL'in elle tekrar çalıştırılması veriyi bozmuyor.
 - **Uçlar ve yalıtım:** `require.cache` ile `@supabase/supabase-js` yerine bellek içi sahte istemci enjekte edin (`from(t)` zincirleri: `select/eq/in/order/limit/insert/upsert/update/delete/single/maybeSingle`; 23505 çakışmaları; Storage `createSignedUploadUrl/list/remove`). Sahte OIDC için jose ile RS256 anahtar üretip JWKS'i yerel bir HTTP sunucusunda yayınlayın ve `VERCEL_OIDC_ISSUER_PREFIX`'i ona verin. İki Emlak-Ajans örneğini `VERCEL=1` ve `x-vercel-oidc-token` başlığıyla çalıştırıp: site kendiliğinden açılıyor mu, veriler karışıyor mu, yabancı hesap / sahte imza / yanlış yayıncı / süresi dolmuş jeton reddediliyor mu, eşzamanlı sahte istekler gerçekleri bozuyor mu, test edin.
+- **R2:** sahte bir S3 sunucusu kurup imzaları `src/s3.js` ile yeniden hesaplayarak doğrulayın (presign: `X-Amz-SignedHeaders`'taki başlıklar isteğin gerçek başlıklarından), `R2_ENDPOINT`'i ona verin. Gerçek Chrome'da (görünmez + CDP) panelden yükleme yapın; tür/yol oynanmış PUT 403, başka sitenin adresini silme 400 olmalı.
 - **Canlı kontrol (push sonrası):** `curl https://emlak-veritabani.vercel.app/v1/health` → beklenen `schema`; build kaydında kurulum satırları; sahte jetonla `/v1/docs` → 401.
 
 ---
