@@ -14,18 +14,21 @@ const { sb, BUCKET, publicBase: supabaseBase, check } = require('./supabase');
 const { createS3, xmlText, xmlEsc } = require('./s3');
 
 const env = process.env;
-/* Kova bilgileri koda gömülü (gizli değil: hesap kimliği, kova adı, herkese açık adres).
-   Gizli anahtarlar (R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY) ASLA koda yazılmaz: yalnızca
-   emlak-veritabani projesinin Vercel ortam değişkenlerinde durur. Diğerleri env ile değiştirilebilir. */
+/* R2 bilgileri koda gömülü (sıfır ayar): hesap, kova, herkese açık adres ve erişim anahtarı.
+   Anahtarların koda gömülmesi proje sahibinin kararıdır (repo herkese açıksa anahtar da açıktır).
+   Her değer ortam değişkeniyle ezilebilir: anahtar yenilendiğinde kodu değiştirmeden
+   R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY Vercel'e girilir. Kod yalnızca R2_BUCKET kovasını kullanır. */
 const R2_DEFAULTS = {
   accountId: '3424994209e367b9d76cacdf85fce5a3',
   bucket: 'emlak',
-  publicUrl: 'https://pub-2f80b996374a477393ac1509fc150d98.r2.dev'
+  publicUrl: 'https://pub-2f80b996374a477393ac1509fc150d98.r2.dev',
+  keyId: 'a29159da02726106fb1641fb627c3090',
+  secret: '22333daace44911da35275595e9efc88927698ca24b3399881e0f98773df6305'
 };
 const R2 = {
   endpoint: (env.R2_ENDPOINT || `https://${env.R2_ACCOUNT_ID || R2_DEFAULTS.accountId}.r2.cloudflarestorage.com`).replace(/\/+$/, ''),
-  keyId: env.R2_ACCESS_KEY_ID || '',
-  secret: env.R2_SECRET_ACCESS_KEY || '',
+  keyId: env.R2_ACCESS_KEY_ID || R2_DEFAULTS.keyId,
+  secret: env.R2_SECRET_ACCESS_KEY || R2_DEFAULTS.secret,
   bucket: env.R2_BUCKET || R2_DEFAULTS.bucket,
   publicUrl: (env.R2_PUBLIC_URL || R2_DEFAULTS.publicUrl).replace(/\/+$/, '')
 };

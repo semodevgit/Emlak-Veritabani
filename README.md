@@ -26,17 +26,15 @@ Bu yüzden aynı anda 15 site çalışsa da görseller hiçbir sunucu fonksiyonu
 
 Supabase'in ücretsiz planında görsel indirme trafiği ayda 5 GB ile sınırlı; asıl maliyet buradan çıkar. R2'de indirme trafiği ücretsizdir, 10 GB depolama da ücretsizdir. Bir kez yapılır, müşteri sitelerinde hiçbir şey değişmez.
 
-Kova (`emlak`), hesap kimliği ve herkese açık adres (`https://pub-2f80…r2.dev`) **koda gömülüdür** (`src/media.js` → `R2_DEFAULTS`; gizli değildir). Gizli anahtarlar koda yazılmaz.
+Kova (`emlak`), hesap kimliği, herkese açık adres (`https://pub-2f80…r2.dev`) ve erişim anahtarı **koda gömülüdür** (`src/media.js` → `R2_DEFAULTS`): Vercel'de hiçbir ayar gerekmez. ⚠ Repo herkese açıksa anahtar da açıktır; repoyu gizli (private) tutmanız önerilir. Anahtar yenilenirse `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` Vercel'e girilir, gömülü değeri ezer.
 
 1. Cloudflare → R2 → `emlak` kovası → *Settings*: **Public Development URL** açık, **CORS Policy**'de şu kural olmalı:
    ```json
    [{ "AllowedOrigins": ["*"], "AllowedMethods": ["GET", "HEAD", "PUT"], "AllowedHeaders": ["content-type", "cache-control"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 86400 }]
    ```
    (Anahtarın kova ayarı yetkisi varsa API bu kuralı kendisi de yazar.)
-2. R2 → *API Tokens → Manage* → *Create Account API token* → izin **Object Read & Write**, yalnızca `emlak` kovası. *Access Key ID* ve *Secret Access Key*'i kopyalayın.
-3. Vercel → **emlak-veritabani** → *Settings → Environment Variables*: yalnızca iki değer: `R2_ACCESS_KEY_ID` ve `R2_SECRET_ACCESS_KEY` → *Redeploy*. (Müşteri sitelerinin projelerine hiçbir şey girilmez.)
-4. Kontrol: `/v1/health` → `"media":{"store":"r2","r2":"hazır"}` (kural panelden eklendiyse `"hazır (CORS panelden)"`).
-5. Her sitenin panelinde **Medya → "N görseli yeni depoya taşı"** ile eski görselleri tek tıkla R2'ye taşıyın (görseller yeniden sıkıştırılmaz, sitedeki adresler kendiliğinden güncellenir). Taşınmayanlar Supabase'den sunulmaya devam eder; hiçbir şey bozulmaz.
+2. Kontrol: `/v1/health` → `"media":{"store":"r2","r2":"hazır"}` (kural panelden eklendiyse `"hazır (CORS panelden)"`).
+3. Her sitenin panelinde **Medya → "N görseli yeni depoya taşı"** ile eski görselleri tek tıkla R2'ye taşıyın (görseller yeniden sıkıştırılmaz, sitedeki adresler kendiliğinden güncellenir). Taşınmayanlar Supabase'den sunulmaya devam eder; hiçbir şey bozulmaz.
 
 ## Kurulum: kendiliğinden, tek seferlik
 

@@ -45,7 +45,7 @@ Canlı adres: `https://emlak-veritabani.vercel.app`. Bu adres Emlak-Ajans'ta **k
 
 - **RLS dört tabloda da açık ve hiç politika yok**; `anon`/`authenticated` rollerinden tüm yetkiler geri alınmış. Yani Supabase'in tarayıcı anahtarlarıyla hiçbir satır okunamaz; yalnızca bu API'nin gizli anahtarı (RLS'i aşan service role) erişir. **Politika eklemeyin, yetki vermeyin.**
 - Storage kovası `media` (env `STORAGE_BUCKET` ile değişir): herkese açık okuma, 15 MB sınır, yalnız görsel MIME türleri (SVG yok). Yol: `<site_id>/<yyyy-mm>/<ad>-<zaman><rastgele>.<uzantı>`; boyut sürümlerinde `…<rastgele>~1920.webp`, `~1024`, `~512` (Emlak-Ajans paneli üretir, site srcset kurar).
-- **Cloudflare R2** (indirme trafiği ücretsiz). Hesap kimliği, kova (`emlak`) ve herkese açık adres **koda gömülü** (`src/media.js` → `R2_DEFAULTS`; gizli değil, env ile değiştirilebilir). `R2_ACCESS_KEY_ID` + `R2_SECRET_ACCESS_KEY` yalnızca Vercel env'inde durur (**asla koda/repoya yazılmaz**); ikisi varsa yeni yüklemeler R2'ye gider, aynı yol yapısıyla (`<site_id>/…`). Herkese açık erişim (r2.dev) Cloudflare panelinden açılır. CORS kuralını API yazmayı dener (`emlak_meta.r2_setup`, `ensureR2`); anahtar yalnızca nesne yetkiliyse `AccessDenied` arıza sayılmaz (kural panelden eklenir, health: `hazır (CORS panelden)`). Diğer R2 kurulum hataları API'yi kilitlemez, `/v1/health` → `media.r2`'de görünür, dakikada bir yeniden denenir.
+- **Cloudflare R2** (indirme trafiği ücretsiz). Hesap kimliği, kova (`emlak`), herkese açık adres ve erişim anahtarı **koda gömülü** (`src/media.js` → `R2_DEFAULTS`). Anahtarın gömülmesi proje sahibinin açık kararıdır (sıfır ayar); repo herkese açıksa anahtar da açıktır. Her değer env ile ezilir (anahtar yenilenince Vercel'e `R2_ACCESS_KEY_ID`/`R2_SECRET_ACCESS_KEY`). Yeni yüklemeler R2'ye gider, aynı yol yapısıyla (`<site_id>/…`). Bu dosyadaki "anahtarlar commit edilmez" kuralının tek istisnasıdır; başka sır eklemeyin. Herkese açık erişim (r2.dev) Cloudflare panelinden açılır. CORS kuralını API yazmayı dener (`emlak_meta.r2_setup`, `ensureR2`); anahtar yalnızca nesne yetkiliyse `AccessDenied` arıza sayılmaz (kural panelden eklenir, health: `hazır (CORS panelden)`). Diğer R2 kurulum hataları API'yi kilitlemez, `/v1/health` → `media.r2`'de görünür, dakikada bir yeniden denenir.
 - R2 imzalı adresinde `content-type` (uzantıdan) ve `cache-control: public, max-age=31536000, immutable` imzaya dahildir: tarayıcı başka türde dosya koyamaz, yol değiştirilemez. Boyut (15 MB) imzalamada beyan üzerinden denetlenir.
 - `caps`: R2 öğeleri yalnızca isteği `caps: ['put']` bildiren (yeni) panellere verilir; eski Emlak-Ajans sürümleri Supabase FormData yüklemesiyle çalışmaya devam eder.
 
@@ -131,7 +131,7 @@ Hata işleyici: 5xx'te ayrıntıyı loglar, istemciye yalnızca bilinçli (`err.
 | `VERCEL_OWNER_ID` | isteğe bağlı | İzinli Vercel hesabını elle sabitler. |
 | `VERCEL_OIDC_ISSUER_PREFIX` | yalnız test | Sahte OIDC sağlayıcısı için. |
 | `STORAGE_BUCKET` | isteğe bağlı | Varsayılan `media`. |
-| `R2_ACCESS_KEY_ID` · `R2_SECRET_ACCESS_KEY` | önerilir | İkisi varsa yeni görseller Cloudflare R2'ye (kova/adres koda gömülü). |
+| `R2_ACCESS_KEY_ID` · `R2_SECRET_ACCESS_KEY` | hayır | Gömülü R2 anahtarını ezer (anahtar yenilenince). |
 | `R2_ACCOUNT_ID` · `R2_BUCKET` · `R2_PUBLIC_URL` · `R2_ENDPOINT` | hayır | Gömülü R2 değerlerini değiştirmek için (`R2_ENDPOINT`: testte sahte R2). |
 | `PORT` | yerel | Varsayılan 4000. |
 
