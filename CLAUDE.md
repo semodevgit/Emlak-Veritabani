@@ -42,7 +42,7 @@ Canlı adres: `https://emlak-veritabani.vercel.app`. Bu adres Emlak-Ajans'ta **k
 | `site_messages` | `id` uuid, `site_id`, `type`, `name`, `phone`, `email`, `message`, `listing_id`, `listing_title`, `extra`, `note`, `read`, `created_at` | İndeks: `(site_id, created_at desc)`. |
 
 - **RLS dört tabloda da açık ve hiç politika yok**; `anon`/`authenticated` rollerinden tüm yetkiler geri alınmış. Yani Supabase'in tarayıcı anahtarlarıyla hiçbir satır okunamaz; yalnızca bu API'nin gizli anahtarı (RLS'i aşan service role) erişir. **Politika eklemeyin, yetki vermeyin.**
-- Storage kovası `media` (env `STORAGE_BUCKET` ile değişir): herkese açık okuma, 15 MB sınır, yalnız görsel MIME türleri (SVG yok). Yol: `<site_id>/<yyyy-mm>/<ad>-<zaman><rastgele>.<uzantı>`.
+- Storage kovası `media` (env `STORAGE_BUCKET` ile değişir): herkese açık okuma, 15 MB sınır, yalnız görsel MIME türleri (SVG yok). Yol: `<site_id>/<yyyy-mm>/<ad>-<zaman><rastgele>.<uzantı>`; boyut sürümlerinde `…<rastgele>~1920.webp`, `~1024`, `~512` (Emlak-Ajans paneli üretir, site srcset kurar).
 
 ---
 
@@ -102,7 +102,7 @@ Tüm yanıtlar `Cache-Control: no-store`. Gövde sınırı 4 MB (Vercel 4,5 MB).
 | POST | `/v1/messages/read-all` | site | Tümü okundu. |
 | PATCH · DELETE | `/v1/messages/:id` | site | `read`/`note` · sil (uuid doğrulanır, site_id ile sınırlı). |
 | PUT | `/v1/messages` | site | Yedekten geri yükleme: sitenin tüm mesajlarını değiştirir (500'lük partiler). |
-| POST | `/v1/media/sign` | site | ≤ 40 dosya; uzantı + `image/*` + ≤ 15 MB kontrolü; `createSignedUploadUrl`. |
+| POST | `/v1/media/sign` | site | ≤ 40 dosya; uzantı + `image/*` + ≤ 15 MB kontrolü; `createSignedUploadUrl`. Adı `<ad>~(1920\|1024\|512).<uzantı>` olan dosyalar aynı istekte aynı `<ad>` için **tek kök** alır (`<kök>~<boyut>.<uzantı>`); site bu sözleşmeye dayanır, bozmayın. |
 | GET | `/v1/media` | site | Sitenin klasörünü özyinelemeli listeler (`url, size, mtime`). |
 | DELETE | `/v1/media?url=` | site | Yalnızca `publicBase/<site_id>/` ile başlayan adres silinir. |
 | GET · POST | `/v1/admin/sites` | master | Listele / anahtarlı site oluştur (slug çakışması 409). |

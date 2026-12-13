@@ -153,12 +153,17 @@ v1.post('/media/sign', wrap(async (req, res) => {
   const files = Array.isArray(req.body?.files) ? req.body.files.slice(0, 40) : [];
   if (!files.length) return bad(res, 'Yüklenecek dosya yok.');
   const d = new Date(), month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
-  const items = [];
+  const items = [], stems = {};
+  const newStem = b => `${slug(b)}-${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
   for (const f of files) {
     const name = String(f.name || ''), ext = (name.match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase();
     if (!ext || !IMG[ext] || !/^image\//.test(String(f.type || ''))) return bad(res, `${name}: yalnızca JPG, PNG, WEBP, GIF, AVIF veya ICO yüklenebilir.`);
     if (+f.size > MAX_IMG) return bad(res, `${name}: 15 MB sınırını aşıyor.`);
-    const p = `${prefixOf(req.site)}${month}/${slug(name.replace(/\.[^.]+$/, ''))}-${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}.${ext}`;
+    // Boyut sürümleri ("<ad>~1920.webp", "<ad>~1024.webp", "<ad>~512.webp") aynı istekte aynı kökü paylaşır;
+    // site bu adlardan srcset kurar. Yol yine yalnızca bu sitenin klasöründedir.
+    const base = name.replace(/\.[^.]+$/, ''), v = base.match(/^(.+)~(1920|1024|512)$/);
+    const file = v ? `${(stems[v[1]] ??= newStem(v[1]))}~${v[2]}` : newStem(base);
+    const p = `${prefixOf(req.site)}${month}/${file}.${ext}`;
     const data = check(await sb().storage.from(BUCKET).createSignedUploadUrl(p), 'Yükleme adresi oluşturulamadı.');
     items.push({ uploadUrl: data.signedUrl, url: urlOf(p), path: p });
   }
