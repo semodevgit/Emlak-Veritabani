@@ -70,7 +70,7 @@ function createS3({ endpoint, region = 'auto', accessKeyId, secretAccessKey, tim
     const text = await r.text();
     if (!r.ok && !(method === 'DELETE' && r.status === 404)) {
       const code = (text.match(/<Code>([^<]+)<\/Code>/) || [])[1] || r.status;
-      const e = new Error('Görsel deposu hatası.'); e.status = 502; e.cause = new Error(`R2 ${method} ${path}: ${code}`); throw e;
+      const e = new Error('Görsel deposu hatası.'); e.status = 502; e.code = String(code); e.cause = new Error(`R2 ${method} ${path}: ${code}`); throw e;
     }
     return text;
   }

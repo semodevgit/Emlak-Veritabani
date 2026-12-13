@@ -153,14 +153,22 @@ async function ensureR2({ log = () => {} } = {}) {
   if (error) throw new Error('Kurulum bilgisi okunamadı: ' + error.message);
   if (data?.value === media.r2SetupId()) return false;
   log(`  → R2 kovası "${media.R2.bucket}" için CORS kuralı yazılıyor`);
-  await media.setupR2();
+  try { await media.setupR2(); }
+  catch (e) {
+    // Anahtar yalnızca dosya yetkiliyse kova ayarını değiştiremez: kural Cloudflare panelinden eklenir
+    // (README). Bu bir arıza değildir; yükleme ve okuma bu anahtarla çalışır.
+    if (!/AccessDenied|Unauthorized|Forbidden|^403$/i.test(e.code || '')) throw e;
+    log('  ⚠ Anahtarın kova ayarı yetkisi yok: CORS kuralı Cloudflare panelinden eklenmiş olmalı (README).');
+    corsManual = true;
+    return false;
+  }
   const w = await sb().from('emlak_meta').upsert({ key: 'r2_setup', value: media.r2SetupId(), updated_at: new Date().toISOString() });
   if (w.error) throw new Error('Kurulum bilgisi yazılamadı: ' + w.error.message);
   return true;
 }
 
 /* API için: her örnekte bir kez çalışır, sonrası bedava */
-let ready = null, r2Ready = null, r2Error = '', r2At = 0;
+let ready = null, r2Ready = null, r2Error = '', r2At = 0, corsManual = false;
 /* R2 kurulumu API'yi kilitlemez (belgeler/mesajlar çalışmaya devam eder); hata /v1/health'te görünür,
    en fazla dakikada bir yeniden denenir. */
 function ensureR2Ready() {
@@ -176,7 +184,7 @@ function ensureR2Ready() {
 const ensureReady = () => (ready ??= ensureSetup().catch(e => { ready = null; throw e; })).then(r => { ensureR2Ready(); return r; });
 const mediaStatus = async () => {
   await ensureR2Ready();
-  return { store: media.primary().kind, r2: !media.r2On ? 'kapalı' : r2Error ? 'hata: ' + r2Error : 'hazır' };
+  return { store: media.primary().kind, r2: !media.r2On ? 'kapalı' : r2Error ? 'hata: ' + r2Error : corsManual ? 'hazır (CORS panelden)' : 'hazır' };
 };
 
 module.exports = { ensureSetup, ensureReady, ensureR2, mediaStatus, status, target, pinOwnerFromEnv };

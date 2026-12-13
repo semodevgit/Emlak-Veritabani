@@ -26,12 +26,17 @@ Bu yüzden aynı anda 15 site çalışsa da görseller hiçbir sunucu fonksiyonu
 
 Supabase'in ücretsiz planında görsel indirme trafiği ayda 5 GB ile sınırlı; asıl maliyet buradan çıkar. R2'de indirme trafiği ücretsizdir, 10 GB depolama da ücretsizdir. Bir kez yapılır, müşteri sitelerinde hiçbir şey değişmez.
 
-1. Cloudflare → **R2 Object Storage** → *Create bucket* (ör. `emlak-media`, konum: Avrupa).
-2. Kova → *Settings* → **Public access**: *R2.dev subdomain*'i açın (ya da kendi alan adınızı bağlayın). Verilen adres `R2_PUBLIC_URL` olur (ör. `https://pub-xxxx.r2.dev`).
-3. R2 → *Manage R2 API Tokens* → *Create API token* → izin **Object Read & Write**, yalnızca bu kova. Verilen *Access Key ID* ve *Secret Access Key*'i kopyalayın. Hesap kimliği (*Account ID*) R2 ana sayfasında yazar.
-4. Vercel → emlak-veritabani → *Settings → Environment Variables*: `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, `R2_PUBLIC_URL` → *Redeploy*.
-5. Deploy kaydında `✔ R2 görsel deposu hazır (CORS yazıldı).` görünür; `/v1/health` → `"media":{"store":"r2","r2":"hazır"}`.
-6. Her sitenin panelinde **Medya → "N görseli yeni depoya taşı"** ile eski görselleri tek tıkla R2'ye taşıyın (görseller yeniden sıkıştırılmaz, sitedeki adresler kendiliğinden güncellenir). Taşınmayanlar Supabase'den sunulmaya devam eder; hiçbir şey bozulmaz.
+Kova (`emlak`), hesap kimliği ve herkese açık adres (`https://pub-2f80…r2.dev`) **koda gömülüdür** (`src/media.js` → `R2_DEFAULTS`; gizli değildir). Gizli anahtarlar koda yazılmaz.
+
+1. Cloudflare → R2 → `emlak` kovası → *Settings*: **Public Development URL** açık, **CORS Policy**'de şu kural olmalı:
+   ```json
+   [{ "AllowedOrigins": ["*"], "AllowedMethods": ["GET", "HEAD", "PUT"], "AllowedHeaders": ["content-type", "cache-control"], "ExposeHeaders": ["ETag"], "MaxAgeSeconds": 86400 }]
+   ```
+   (Anahtarın kova ayarı yetkisi varsa API bu kuralı kendisi de yazar.)
+2. R2 → *API Tokens → Manage* → *Create Account API token* → izin **Object Read & Write**, yalnızca `emlak` kovası. *Access Key ID* ve *Secret Access Key*'i kopyalayın.
+3. Vercel → **emlak-veritabani** → *Settings → Environment Variables*: yalnızca iki değer: `R2_ACCESS_KEY_ID` ve `R2_SECRET_ACCESS_KEY` → *Redeploy*. (Müşteri sitelerinin projelerine hiçbir şey girilmez.)
+4. Kontrol: `/v1/health` → `"media":{"store":"r2","r2":"hazır"}` (kural panelden eklendiyse `"hazır (CORS panelden)"`).
+5. Her sitenin panelinde **Medya → "N görseli yeni depoya taşı"** ile eski görselleri tek tıkla R2'ye taşıyın (görseller yeniden sıkıştırılmaz, sitedeki adresler kendiliğinden güncellenir). Taşınmayanlar Supabase'den sunulmaya devam eder; hiçbir şey bozulmaz.
 
 ## Kurulum: kendiliğinden, tek seferlik
 
